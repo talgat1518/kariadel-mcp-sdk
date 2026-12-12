@@ -45,11 +45,21 @@ Server::Server(std::string name,std::string version):name_(std::move(name)),vers
 }
 void Server::add_tool(std::string name,std::string desc,Json schema,Handler handler){
     if(name.empty()||name.size()>128||!std::all_of(name.begin(),name.end(),[](unsigned char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.';})||!schema.object()||schema.text("type")!="object"||!handler)throw std::invalid_argument("invalid tool");
-    if(frozen_||tools_.size()>=1024)throw std::logic_error("tool registry closed or full");
+    if(cooperative_.contains(name))throw std::invalid_argument("duplicate tool");
+    if(frozen_||tools_.size()+cooperative_.size()>=1024)throw std::logic_error("tool registry closed or full");
     check_input_schema(schema);
     Tool t{obj({{"name",name},{"description",std::move(desc)},{"inputSchema",std::move(schema)}}),std::move(handler)};
     if(dump(t.definition).size()>16384)throw std::invalid_argument("tool definition too large");
     if(!tools_.emplace(std::move(name),std::move(t)).second)throw std::invalid_argument("duplicate tool");
+}
+void Server::add_cancellable_tool(std::string name,std::string desc,Json schema,CancellableHandler handler){
+    if(name.empty()||name.size()>128||!std::all_of(name.begin(),name.end(),[](unsigned char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.';})||!schema.object()||schema.text("type")!="object"||!handler)throw std::invalid_argument("invalid tool");
+    if(tools_.contains(name))throw std::invalid_argument("duplicate tool");
+    if(frozen_||tools_.size()+cooperative_.size()>=1024)throw std::logic_error("tool registry closed or full");
+    check_input_schema(schema);
+    CooperativeTool t{obj({{"name",name},{"description",std::move(desc)},{"inputSchema",std::move(schema)}}),std::make_shared<CancellableHandler>(std::move(handler))};
+    if(dump(t.definition).size()>16384)throw std::invalid_argument("tool definition too large");
+    if(!cooperative_.emplace(std::move(name),std::move(t)).second)throw std::invalid_argument("duplicate tool");
 }
 void Server::add_resource(std::string uri,std::string name,std::string desc,std::string text,std::string mime){
     if(frozen_||resources_.size()>=1024)throw std::logic_error("resource registry closed or full");
@@ -71,7 +81,7 @@ void Server::add_prompt(std::string name,std::string desc,Json args,Handler hand
     if(dump(t.definition).size()>16384)throw std::invalid_argument("prompt definition too large");
     if(!prompts_.emplace(std::move(name),std::move(t)).second)throw std::invalid_argument("duplicate prompt");
 }
-std::optional<Json> Server::process(const Json& q){
+std::optional<Json> Server::process(const Json& q,PreparedDispatch* deferred){
     const auto* id=q.find("id");
     if(!q.object()||q.text("jsonrpc")!="2.0"||q.text("method").empty()||(id&&!id_ok(*id)))return err(nullptr,-32600,"Invalid Request");
     auto m=q.text("method");
@@ -88,14 +98,14 @@ std::optional<Json> Server::process(const Json& q){
     auto capabilities=obj({{"tools",obj()}});
     if(!resources_.empty())capabilities.as_object()["resources"]=obj();
     if(!prompts_.empty())capabilities.as_object()["prompts"]=obj();
-    auto response=[&](Json result,bool is_modern){
+    auto response=[request_id=*id,m,info](Json result,bool is_modern){
         if(is_modern){
             result.as_object()["resultType"]="complete";result.as_object()["_meta"]=obj({{meta_server,info}});
             if(m=="server/discover"||m=="tools/list"||m=="prompts/list"||m=="resources/list"||m=="resources/templates/list"||m=="resources/read"){
                 result.as_object()["ttlMs"]=0;result.as_object()["cacheScope"]="private";
             }
         }
-        return obj({{"jsonrpc","2.0"},{"id",*id},{"result",std::move(result)}});
+        return obj({{"jsonrpc","2.0"},{"id",request_id},{"result",std::move(result)}});
     };
     if(m=="initialize"){
         if(pv)return err(*id,-32601,"Legacy initialization is not a modern method");
@@ -122,6 +132,8 @@ std::optional<Json> Server::process(const Json& q){
     if(m=="ping")return response(obj(),is_modern);
     if(m=="tools/list"){
         Json::Array a;for(const auto& [k,t]:tools_)a.push_back(t.definition);
+        for(const auto& [k,t]:cooperative_)a.push_back(t.definition);
+        std::sort(a.begin(),a.end(),[](const Json& a,const Json& b){return a.text("name")<b.text("name");});
         auto result=page(*p,m,"tools",a);
         if(!result)return err(*id,-32602,"Invalid cursor");
         return response(std::move(*result),is_modern);
@@ -154,6 +166,35 @@ std::optional<Json> Server::process(const Json& q){
     if(m=="tools/call"){
         auto name=p->text("name");auto t=tools_.find(name);auto args=p->find("arguments");if(!args)args=&empty;
         if(name.empty()||!args->object())return err(*id,-32602,"Invalid tool parameters");
+        auto coop=cooperative_.find(name);
+        if(coop!=cooperative_.end()){
+            if(!matches_input_schema(*coop->second.definition.find("inputSchema"),*args))return response(text_result("Arguments do not match the tool schema",true),is_modern);
+            auto run=[handler=coop->second.handler,arguments=*args,response,is_modern](std::stop_token token){
+                try{
+                    auto result=(*handler)(arguments,token);
+                    auto content=result.find("content");
+                    if(!result.object()||!content||!std::holds_alternative<Json::Array>(content->v))throw std::runtime_error("invalid content");
+                    if(auto error=result.find("isError");error&&!std::holds_alternative<bool>(error->v))throw std::runtime_error("invalid isError");
+                    return response(std::move(result),is_modern);
+                }catch(...){return response(text_result("Tool execution failed",true),is_modern);}
+            };
+            if(!deferred)return run({});
+            RequestId key;
+            if(id->string())key=id->str();
+            else{
+                const auto& s=std::get<Number>(id->v).lexeme;std::int64_t n=0;
+                auto parsed=std::from_chars(s.data(),s.data()+s.size(),n);
+                if(parsed.ec!=std::errc{}||parsed.ptr!=s.data()+s.size())return err(*id,-32602,"Deferred numeric ID outside signed 64-bit range");
+                key=n;
+            }
+            auto job=[run=std::move(run),request_id=*id](std::stop_token token){
+                try{return dump(run(token));}
+                catch(...){return dump(err(request_id,-32603,"Internal error"));}
+            };
+            deferred->id=std::move(key);
+            deferred->job=std::move(job);
+            return std::nullopt;
+        }
         if(t==tools_.end())return err(*id,-32602,"Unknown tool");
         if(!matches_input_schema(*t->second.definition.find("inputSchema"),*args))return response(text_result("Arguments do not match the tool schema",true),is_modern);
         try{auto result=t->second.handler(*args);if(!result.object())throw std::runtime_error("invalid tool output");
@@ -165,6 +206,22 @@ std::optional<Json> Server::process(const Json& q){
         catch(const std::exception&){return response(text_result("Tool execution failed",true),is_modern);}
     }
     return err(*id,-32601,"Method not found");
+}
+PreparedDispatch Server::prepare(std::string_view line){
+    frozen_=true;
+    PreparedDispatch prepared;
+    Json q;
+    try{q=parse(line);}catch(const std::exception&){prepared.immediate=dump(err(nullptr,-32700,"Parse error"));return prepared;}
+    try{
+        auto reply=process(q,&prepared);
+        if(reply)prepared.immediate=dump(*reply);
+        return prepared;
+    }catch(const std::exception&){
+        PreparedDispatch failed;
+        auto id=q.find("id");
+        if(id)failed.immediate=dump(err(id_ok(*id)?*id:Json{},-32603,"Internal error"));
+        return failed;
+    }
 }
 std::optional<std::string> Server::dispatch(std::string_view line){
     frozen_=true;

@@ -1,6 +1,6 @@
 # Cancellation and concurrent dispatch — implementation plan
 
-Status: design only, not implemented. This SDK release candidate is synchronous. It must not advertise working cancellation, subscriptions or async transport support until tested.
+Status: experimental bounded RequestExecutor and Server::prepare / add_cancellable_tool implemented; transport-level cancellation and asynchronous STDIO/HTTP remain open. Existing synchronous demos retain their behavior. Do not advertise full wire-level cancellation, subscriptions or asynchronous transport support.
 
 References (MCP revision 2026-07-28):
 - https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/cancellation
