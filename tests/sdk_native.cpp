@@ -34,6 +34,29 @@ int main(){
         bool rejected=false;try{client.get_prompt("hello");}catch(const RpcError&){rejected=true;}require(rejected);
         rejected=false;try{client.read_resource("file:///not-a-resource");}catch(const RpcError&){rejected=true;}require(rejected);
     }
+    for(auto mode:{Client::Mode::Legacy,Client::Mode::Modern}){
+        Server server("Content fixtures","1");
+        server.add_binary_resource("test://bytes","Bytes","Literal binary",std::string("\0\xff\x01",3));
+        auto schema=obj({{"type","object"}});
+        int fixture_index=0;
+        for(const auto* value:{R"({"content":[{"type":"text"}]})",R"({"content":[{"type":"image","mimeType":"image/png","data":"A==="}]})",R"({"content":[{"type":"audio","mimeType":"audio/wav","data":"AB=="}]})",R"({"content":[{"type":"resource","resource":{"uri":"test://x","text":"x","blob":"eA=="}}]})",R"({"content":[],"structuredContent":false})"}){
+            auto name="invalid"+std::to_string(fixture_index++);
+            server.add_tool(name,"Invalid fixture",schema,[value](const Json&){return parse(value);});
+        }
+        server.add_tool("valid","Valid fixture",schema,[](const Json&){return parse(R"({"content":[{"type":"image","mimeType":"image/png","data":"AA=="}]})");});
+        server.add_prompt("invalid_prompt","Invalid",arr(),[](const Json&){return parse(R"({"messages":[{"role":"system","content":{"type":"text","text":"fixture"}}]})");});
+        Client client([&](std::string_view frame){return server.dispatch(frame);});client.connect(mode);
+        auto result=client.read_resource("test://bytes");
+        const auto& content=std::get<Json::Array>(result.find("contents")->v).at(0);
+        require(content.text("blob")=="AP8B"&&!content.find("text"));
+        auto tools=client.list_tools();
+        for(const auto& tool:std::get<Json::Array>(tools.find("tools")->v)){
+            auto name=tool.text("name");auto response=client.call_tool(name);
+            if(name=="valid")require(response.find("content")!=nullptr&&!response.find("isError"));
+            else require(std::get<bool>(response.find("isError")->v));
+        }
+        bool rejected=false;try{client.get_prompt("invalid_prompt");}catch(const RpcError&){rejected=true;}require(rejected);
+    }
     // Check pagination against a catalog larger than two pages.
     for(auto mode:{Client::Mode::Legacy,Client::Mode::Modern}){
         Server server("Pagination","1");

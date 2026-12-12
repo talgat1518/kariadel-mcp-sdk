@@ -12,6 +12,18 @@ SCENARIOS = {
     "tools-list": {"tools-list"},
     "resources-list": {"resources-list"},
     "prompts-list": {"prompts-list"},
+    "tools-call-simple-text": {"tools-call-simple-text"},
+    "tools-call-image": {"tools-call-image"},
+    "tools-call-audio": {"tools-call-audio"},
+    "tools-call-embedded-resource": {"tools-call-embedded-resource"},
+    "tools-call-mixed-content": {"tools-call-mixed-content"},
+    "tools-call-error": {"tools-call-error"},
+    "resources-read-text": {"resources-read-text"},
+    "resources-read-binary": {"resources-read-binary"},
+    "prompts-get-simple": {"prompts-get-simple"},
+    "prompts-get-with-args": {"prompts-get-with-args"},
+    "prompts-get-embedded-resource": {"prompts-get-embedded-resource"},
+    "prompts-get-with-image": {"prompts-get-with-image"},
     "dns-rebinding-protection": {
         "localhost-host-rebinding-rejected", "localhost-host-valid-accepted"
     },
@@ -24,7 +36,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
-    server = subprocess.Popen([str(args.server.resolve())], stdout=subprocess.PIPE,
+    server = subprocess.Popen([str(args.server.resolve()), "--conformance-fixtures"], stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True)
     results = []
     try:

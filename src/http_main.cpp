@@ -6,6 +6,7 @@
 #include <chrono>
 #include <thread>
 using namespace kariadel;
+namespace kariadel {void add_conformance_fixtures(Server& server);}
 namespace {
 std::string encode64(std::string_view text){
     constexpr auto chars="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -74,10 +75,11 @@ void stream_job(httplib::Response& res,PreparedDispatch prepared,Json id){
 int main(int argc,char** argv){
     int port=0;
     bool fixtures=argc==2&&std::string_view(argv[1])=="--async-fixtures";
+    bool conformance=argc==2&&std::string_view(argv[1])=="--conformance-fixtures";
     if(argc==3&&std::string_view(argv[1])=="--port"){
         auto v=std::string_view(argv[2]);auto r=std::from_chars(v.data(),v.data()+v.size(),port);
         if(r.ec!=std::errc{}||r.ptr!=v.data()+v.size()||port<1024||port>65535){std::cerr<<"Invalid port\n";return 2;}
-    }else if(argc!=1&&!fixtures){std::cerr<<"Usage: kariadel-http [--port 18766 | --async-fixtures]\n";return 2;}
+    }else if(argc!=1&&!fixtures&&!conformance){std::cerr<<"Usage: kariadel-http [--port 18766 | --async-fixtures | --conformance-fixtures]\n";return 2;}
     httplib::Server http;
     http.new_task_queue=[] {return new httplib::ThreadPool(4,4,32);};
     http.set_payload_max_length(1024*1024);
@@ -145,6 +147,7 @@ int main(int argc,char** argv){
             if(!legacy_version(version)){failure(res,400,-32600,"Unsupported legacy HTTP version",rid);return;}
         }
         auto server=demo_server();
+        if(conformance)add_conformance_fixtures(server);
         if(fixtures&&modern){
             server.add_cancellable_tool("fixture_wait","Synthetic delay only; no external actions",
                 obj({{"type","object"},{"additionalProperties",false}}),[&](const Json&,std::stop_token stop){
