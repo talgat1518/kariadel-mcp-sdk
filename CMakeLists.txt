@@ -66,3 +66,6 @@ install(EXPORT KariAdelMcpTargets NAMESPACE KariAdel:: DESTINATION ${CMAKE_INSTA
 configure_package_config_file(cmake/KariAdelMcpConfig.cmake.in "${CMAKE_CURRENT_BINARY_DIR}/KariAdelMcpConfig.cmake" INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/KariAdelMcp)
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/KariAdelMcpConfigVersion.cmake" VERSION ${PROJECT_VERSION} COMPATIBILITY ExactVersion)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/KariAdelMcpConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/KariAdelMcpConfigVersion.cmake" DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/KariAdelMcp)
+
+# Preserve licensing notices in the installed SDK package.
+install(FILES LICENSE NOTICE DESTINATION ${CMAKE_INSTALL_DATADIR}/KariAdelMcp)

@@ -8,6 +8,6 @@ Release boundaries:
 - The shipped library is synchronous with a limited schema subset. No full MCP implementation, cancellation, subscriptions, OAuth, public-network server, or stable ABI promised.
 - HTTP is an optional loopback demo with static data. Do not expose privileged handlers or deploy it on a network. The application must own authentication and permission enforcement.
 - Retain upstream MIT notice for cpp-httplib; review upstream advisory ranges and build configuration again before public distribution.
-- User accepted the SDK-first plan and proposed Apache-2.0 direction. Confirm legal rightsholder and permission to grant license before applying license. No invented copyright attribution.
+- Completed: project owner confirmed the rightsholder matches KariAdel website terms (section 1, deployed website/legal/terms.txt). Apache-2.0 applied to original SDK code only. See LICENSE and NOTICE. No change to commercial product licensing.
 - Verify all file hashes and CI results of the exact candidate commit. Prepare a release description identifying scope and limitations. Keep repository private until release gates and permission to publish are satisfied. No tag or release currently created.
 - Stable release requires additional protocol coverage, cancellation and concurrency (see CANCELLATION_DESIGN.md), independent review and release maintenance plan.

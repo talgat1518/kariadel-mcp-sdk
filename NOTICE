@@ -1,0 +1,6 @@
+KariAdel MCP SDK
+Copyright 2026 Жаманбалинов Талгат Жаналиденович
+
+The original KariAdel MCP SDK code is licensed under the Apache License, Version 2.0.
+The optional HTTP demonstration includes cpp-httplib under its separate MIT license; see third_party/cpp-httplib/LICENSE.
+The commercial KariAdel Core, CTRL and Cloud products are not covered by this SDK license.
