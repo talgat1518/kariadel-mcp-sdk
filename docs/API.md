@@ -1,0 +1,10 @@
+# API and transport contract
+
+Link to KariAdel::mcp via CMake. Include kariadel/mcp.hpp or kariadel/client.hpp.
+Server::add_tool registers a validated object input schema and a synchronous handler returning a tool result. text_result makes a text content result. add_resource serves a registered literal string, not a filesystem URL. add_prompt registers a synchronous handler returning a messages array.
+Server::dispatch consumes one UTF-8 JSON-RPC frame and returns an optional serialized reply. A Server is owned by one logical connection and is not thread-safe. Register all entries before dispatch; the registry is immutable after dispatch starts. Client accepts an injected synchronous transport returning exactly one reply (or no reply for a notification). Neither class authenticates users, supplies TLS, runs commands, reads local files, retries tool calls, or manages network connections.
+The local HTTP demo uses a fresh registry per request and has no session IDs. It is not a public-network service. For real apps, transport authentication, permissions, concurrency and cancellation must be designed separately.
+Supported schema subset: object, array, string, boolean, null and number; properties, required, additionalProperties (boolean), items, min/maxItems, min/maxLength, title and description. Unsupported keywords reject registration. No claim of complete JSON Schema.
+Supported protocol subset: legacy initialize/initialized, modern discovery with metadata, ping, tool list/call, literal resources/list/read, empty templates list, prompts/list/get and pagination. No streaming server notifications, subscriptions, full cancellation, sampling, elicitation, OAuth or MRTR. Protocol version negotiation does not imply complete conformance.
+
+Limits in this alpha: 1 MiB UTF-8 input and serialized output, depth 64, 100,000 parsed nodes; 1,024 registry entries per category, 16 KiB per serialized definition, 512 KiB per serialized static resource; 32 entries per list page. Invalid tool output is converted to an error. Large response serialization errors do not trigger retries. Registry registration is blocked after the first dispatch.

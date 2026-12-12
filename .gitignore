@@ -1,0 +1,8 @@
+build/
+out/
+.local-tools/
+install/
+__pycache__/
+*.zip
+*.log
+CMakeUserPresets.json
