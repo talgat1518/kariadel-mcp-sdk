@@ -75,16 +75,16 @@ void quote(std::string& out,std::string_view s){
     for(unsigned char c:s){room(out,c<32?6:(c==34||c==92?2:1));if(c=='"'||c=='\\'){out+='\\';out+=char(c);}else if(c<32){out+="\\u00";out+=h[c>>4];out+=h[c&15];}else out+=char(c);}
     room(out,1);out+='"';
 }
-void emit(std::string& out,const Json& j,unsigned depth){
-    if(depth>64||out.size()>max_output)throw std::runtime_error("JSON output limit");
-    if(std::holds_alternative<std::nullptr_t>(j.v))out+="null";
-    else if(auto p=std::get_if<bool>(&j.v))out+=*p?"true":"false";
-    else if(auto p=std::get_if<Number>(&j.v)){auto checked=Parser(p->lexeme).run();if(!checked.number())throw std::runtime_error("invalid number");out+=p->lexeme;}
+void emit(std::string& out,const Json& j,unsigned depth,size_t& nodes){
+    if(depth>64||++nodes>100000||out.size()>max_output)throw std::runtime_error("JSON output limit");
+    if(std::holds_alternative<std::nullptr_t>(j.v)){room(out,4);out+="null";}
+    else if(auto p=std::get_if<bool>(&j.v)){room(out,*p?4:5);out+=*p?"true":"false";}
+    else if(auto p=std::get_if<Number>(&j.v)){auto checked=Parser(p->lexeme).run();if(!checked.number())throw std::runtime_error("invalid number");room(out,p->lexeme.size());out+=p->lexeme;}
     else if(auto p=std::get_if<std::string>(&j.v))quote(out,*p);
-    else if(auto p=std::get_if<Json::Array>(&j.v)){out+='[';bool first=true;for(const auto& x:*p){if(!first)out+=',';first=false;emit(out,x,depth+1);}out+=']';}
-    else {out+='{';bool first=true;for(const auto& [k,v]:j.as_object()){if(!first)out+=',';first=false;quote(out,k);out+=':';emit(out,v,depth+1);}out+='}';}
+    else if(auto p=std::get_if<Json::Array>(&j.v)){out+='[';bool first=true;for(const auto& x:*p){if(!first)out+=',';first=false;emit(out,x,depth+1,nodes);}out+=']';}
+    else {out+='{';bool first=true;for(const auto& [k,v]:j.as_object()){if(!first)out+=',';first=false;quote(out,k);out+=':';emit(out,v,depth+1,nodes);}out+='}';}
 }
 }
 Json parse(std::string_view s){return Parser(s).run();}
-std::string dump(const Json& j){std::string out;emit(out,j,0);if(out.size()>max_output)throw std::runtime_error("JSON output limit");return out;}
+std::string dump(const Json& j){std::string out;size_t nodes=0;emit(out,j,0,nodes);if(out.size()>max_output)throw std::runtime_error("JSON output limit");return out;}
 }

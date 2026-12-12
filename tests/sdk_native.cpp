@@ -2,6 +2,7 @@
 #include "kariadel/schema.hpp"
 #include <iostream>
 #include <stdexcept>
+#include <type_traits>
 using namespace kariadel;
 void require(bool v){if(!v)throw std::runtime_error("test assertion failed");}
 int main(){
@@ -80,6 +81,74 @@ int main(){
     for(size_t n:{size_t(1000),size_t(100000),size_t(1048574)}){
         Json value(std::string(n,'a'));auto encoded=dump(value);
         require(parse(encoded).str()==value.str());
+    }
+    static_assert(!std::is_copy_constructible_v<Client>);
+    static_assert(!std::is_move_constructible_v<Client>);
+    {
+        Json::Array nodes(99999,Json(nullptr));
+        require(std::get<Json::Array>(parse(dump(Json(nodes))).v).size()==99999);
+        nodes.emplace_back(nullptr);
+        bool rejected=false;try{dump(Json(nodes));}catch(const std::runtime_error&){rejected=true;}require(rejected);
+    }
+    for(auto mode:{Client::Mode::Legacy,Client::Mode::Modern}){
+        Server server("Peer","1");
+        int calls=0;
+        server.add_tool("sample","Fixture",obj({{"type","object"}}),[](const Json&){return text_result("ok");});
+        Client client([&](std::string_view frame)->std::optional<std::string>{
+            ++calls;return server.dispatch(frame);
+        });
+        client.connect(mode);
+        require(client.connected()&&client.server_info().text("name")=="Peer");
+        require(client.server_capabilities().find("tools")!=nullptr);
+        auto before=calls;
+        bool rejected=false;try{client.request("ping",obj({{"bad",std::string(1100000,'x')}}));}catch(const std::runtime_error&){rejected=true;}
+        require(rejected&&client.connected()&&calls==before);
+        rejected=false;try{client.call_tool("unknown");}catch(const RpcError&){rejected=true;}
+        require(rejected&&client.connected());
+        require(client.request("ping").object());
+    }
+    for(const auto* bad: {
+        R"({"jsonrpc":"2.0","id":2,"result":{"tools":{}}})",
+        R"({"jsonrpc":"2.0","id":2,"result":{"tools":[],"nextCursor":false}})",
+        R"({"jsonrpc":"2.0","id":2,"error":{"code":1.5,"message":"bad"}})",
+        R"({"jsonrpc":"2.0","id":999,"result":{"tools":[]}})",
+        R"({"jsonrpc":"2.0","id":2,"result":{},"error":{"code":-1,"message":"bad"}})",
+        "{"
+    }){
+        Server server("Peer","1");
+        int sent=0;
+        Client client([&](std::string_view frame)->std::optional<std::string>{
+            ++sent;if(sent<=2)return server.dispatch(frame);return std::string(bad);
+        });
+        client.connect(Client::Mode::Legacy);
+        bool rejected=false;try{client.list_tools();}catch(const std::runtime_error&){rejected=true;}
+        require(rejected&&!client.connected()&&client.protocol_version().empty());
+        auto before=sent;
+        rejected=false;try{client.request("ping");}catch(const std::logic_error&){rejected=true;}
+        require(rejected&&sent==before);
+        rejected=false;try{client.connect(Client::Mode::Legacy);}catch(const std::logic_error&){rejected=true;}
+        require(rejected&&sent==before);
+    }
+    {
+        Client invalid_handshake([](std::string_view)->std::optional<std::string>{
+            return R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{}}})";
+        });
+        bool rejected=false;try{invalid_handshake.connect(Client::Mode::Legacy);}catch(const std::runtime_error&){rejected=true;}
+        require(rejected&&!invalid_handshake.connected());
+    }
+    {
+        Server server("Peer","1");
+        Client* self=nullptr;
+        int calls=0;
+        Client client([&](std::string_view frame)->std::optional<std::string>{
+            if(++calls==3){
+                bool rejected=false;try{self->request("ping");}catch(const std::logic_error&){rejected=true;}
+                require(rejected);
+            }
+            return server.dispatch(frame);
+        });
+        self=&client;client.connect(Client::Mode::Legacy);
+        require(client.request("ping").object()&&calls==3&&client.connected());
     }
     Client invalid([](std::string_view)->std::optional<std::string>{return R"({"jsonrpc":"2.0","id":999,"result":{}})";});
     bool rejected=false;try{invalid.connect(Client::Mode::Legacy);}catch(const std::runtime_error&){rejected=true;}require(rejected);
