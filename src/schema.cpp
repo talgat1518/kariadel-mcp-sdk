@@ -70,5 +70,8 @@ bool match(const Json& s,const Json& v){
 }
 }
 void check_input_schema(const Json& s){check(s,0);if(s.text("type")!="object")throw std::invalid_argument("tool root schema must be object");}
-bool matches_input_schema(const Json& s,const Json& v){return match(s,v);}
+bool matches_input_schema(const Json& s,const Json& v){
+    try{check_input_schema(s);return match(s,v);}
+    catch(const std::invalid_argument&){return false;}
+}
 }

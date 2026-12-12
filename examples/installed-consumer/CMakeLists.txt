@@ -5,3 +5,7 @@ add_executable(consumer ../sdk_consumer.cpp)
 target_link_libraries(consumer PRIVATE KariAdel::mcp)
 enable_testing()
 add_test(NAME installed-consumer COMMAND consumer)
+
+add_executable(quickstart ../quickstart.cpp)
+target_link_libraries(quickstart PRIVATE KariAdel::mcp)
+add_test(NAME developer-quickstart COMMAND quickstart)

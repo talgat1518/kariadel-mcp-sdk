@@ -224,7 +224,7 @@ std::optional<Json> Server::process(const Json& q,PreparedDispatch* deferred){
         }
         for(const auto& d:defs){auto r=d.find("required");if(r&&std::get<bool>(r->v)&&!args->find(d.text("name")))return err(*id,-32602,"Missing prompt argument");}
         try{auto result=it->second.handler(*args);check_prompt_result(result);return response(std::move(result),is_modern);}
-        catch(const std::exception&){return err(*id,-32603,"Prompt generation failed");}
+        catch(...){return err(*id,-32603,"Prompt generation failed");}
     }
     if(m=="tools/call"){
         auto name=p->text("name");auto t=tools_.find(name);auto args=p->find("arguments");if(!args)args=&empty;
@@ -261,7 +261,7 @@ std::optional<Json> Server::process(const Json& q,PreparedDispatch* deferred){
         try{auto result=t->second.handler(*args);check_tool_result(result);
             return response(std::move(result),is_modern);
         }
-        catch(const std::exception&){return response(text_result("Tool execution failed",true),is_modern);}
+        catch(...){return response(text_result("Tool execution failed",true),is_modern);}
     }
     return err(*id,-32601,"Method not found");
 }

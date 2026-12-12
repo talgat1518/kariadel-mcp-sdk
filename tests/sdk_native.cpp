@@ -13,6 +13,17 @@ int main(){
     for(const auto* bad:{R"({"type":"object","$ref":"other"})",R"({"type":"object","required":["missing"]})",R"({"type":"object","properties":{"x":{"type":"string","minLength":3,"maxLength":1}}})"}){
         bool rejected=false;try{check_input_schema(parse(bad));}catch(const std::invalid_argument&){rejected=true;}require(rejected);
     }
+    for(const auto* bad:{R"({"type":"object","required":true})",R"({"type":"object","additionalProperties":"no"})",R"({"type":"object","properties":{"x":{"type":"array","items":true}}})"}){
+        require(!matches_input_schema(parse(bad),obj({{"x",arr()}})));
+    }
+    for(auto mode:{Client::Mode::Legacy,Client::Mode::Modern}){
+        Server server("Exception fixture","1");
+        server.add_tool("throws","Synthetic nonstandard exception",obj({{"type","object"}}),[](const Json&)->Json{throw 1;});
+        server.add_prompt("throws","Synthetic nonstandard exception",arr(),[](const Json&)->Json{throw 1;});
+        Client client([&](std::string_view frame){return server.dispatch(frame);});client.connect(mode);
+        require(std::get<bool>(client.call_tool("throws").find("isError")->v));
+        bool rejected=false;try{client.get_prompt("throws");}catch(const RpcError&){rejected=true;}require(rejected&&client.connected());
+    }
     for(auto mode:{Client::Mode::Legacy,Client::Mode::Modern}){
         Server server("SDK test","1");
         int calls=0;
