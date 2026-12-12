@@ -1,6 +1,6 @@
 # Cancellation and concurrent dispatch — implementation plan
 
-Status: experimental bounded RequestExecutor and Server::prepare / add_cancellable_tool implemented; experimental STDIO adapter now routes cancellation notifications and suppresses cancelled replies. HTTP disconnect cancellation remains open. Existing synchronous demos retain their behavior. Do not advertise full transport coverage or subscriptions.
+Status: experimental bounded RequestExecutor and Server::prepare / add_cancellable_tool implemented; experimental STDIO adapter now routes cancellation notifications and suppresses cancelled replies. Modern per-POST SSE disconnect cancellation is implemented in the opt-in local HTTP fixture. Existing default synchronous demos retain their behavior. Legacy HTTP cancellation and reusable authenticated HTTP transport remain open. Do not advertise full transport coverage or subscriptions.
 
 References (MCP revision 2026-07-28):
 - https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/cancellation

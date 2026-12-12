@@ -2,6 +2,9 @@
 #include "httplib.h"
 #include <iostream>
 #include <charconv>
+#include <atomic>
+#include <chrono>
+#include <thread>
 using namespace kariadel;
 namespace {
 std::string encode64(std::string_view text){
@@ -34,13 +37,47 @@ bool token_contains(std::string_view value,std::string_view needle){
     }
     return false;
 }
+// The HTTP library owns the socket. Poll only from the response-provider
+// thread while its DataSink is valid. Each POST owns an independent executor.
+void stream_job(httplib::Response& res,PreparedDispatch prepared,Json id){
+    res.status=200;
+    res.set_header("X-Accel-Buffering","no");
+    res.set_chunked_content_provider("text/event-stream",
+        [job=std::move(prepared.job),key=*prepared.id,id=std::move(id)](size_t,httplib::DataSink& sink) mutable {
+            if(!job||!sink.is_writable())return false;
+            // Emit an SSE comment so clients receive the stream before work begins.
+            constexpr std::string_view opened=": ready\n\n";
+            if(!sink.write(opened.data(),opened.size()))return false;
+            try{
+                RequestExecutor executor(1,1);
+                if(executor.submit(key,std::move(job))!=SubmitStatus::accepted)return false;
+                for(;;){
+                    if(!sink.is_writable()){
+                        executor.cancel(key);
+                        return false; // destructor joins; no further messages
+                    }
+                    auto item=executor.wait_for(std::chrono::milliseconds(20));
+                    if(!item)continue;
+                    if(!sink.is_writable()||item->status==CompletionStatus::cancelled)return false;
+                    std::string response=item->response;
+                    if(item->status==CompletionStatus::failed)
+                        response=dump(obj({{"jsonrpc","2.0"},{"id",id},{"error",obj({{"code",-32603},{"message","Internal error"}})}}));
+                    const auto event="event: message\ndata: "+response+"\n\n";
+                    if(!sink.write(event.data(),event.size()))return false;
+                    sink.done();
+                    return true;
+                }
+            }catch(...){return false;}
+        });
+}
 }
 int main(int argc,char** argv){
     int port=0;
+    bool fixtures=argc==2&&std::string_view(argv[1])=="--async-fixtures";
     if(argc==3&&std::string_view(argv[1])=="--port"){
         auto v=std::string_view(argv[2]);auto r=std::from_chars(v.data(),v.data()+v.size(),port);
         if(r.ec!=std::errc{}||r.ptr!=v.data()+v.size()||port<1024||port>65535){std::cerr<<"Invalid port\n";return 2;}
-    }else if(argc!=1){std::cerr<<"Usage: kariadel-http [--port 18766]\n";return 2;}
+    }else if(argc!=1&&!fixtures){std::cerr<<"Usage: kariadel-http [--port 18766 | --async-fixtures]\n";return 2;}
     httplib::Server http;
     http.new_task_queue=[] {return new httplib::ThreadPool(4,4,32);};
     http.set_payload_max_length(1024*1024);
@@ -63,7 +100,9 @@ int main(int argc,char** argv){
     });
     http.Get("/mcp",[](const auto&,auto& res){res.status=405;res.set_header("Allow","POST");});
     http.Delete("/mcp",[](const auto&,auto& res){res.status=405;res.set_header("Allow","POST");});
-    http.Post("/mcp",[](const httplib::Request& req,httplib::Response& res){
+    // Counters belong only to this opt-in synthetic demo process.
+    std::atomic<int> started=0,stopped=0,finished=0;
+    http.Post("/mcp",[&](const httplib::Request& req,httplib::Response& res){
         if(!one(req,"Content-Type")||!token_contains(req.get_header_value("Content-Type"),"application/json")){
             failure(res,415,-32600,"JSON content type required");return;
         }
@@ -106,6 +145,23 @@ int main(int argc,char** argv){
             if(!legacy_version(version)){failure(res,400,-32600,"Unsupported legacy HTTP version",rid);return;}
         }
         auto server=demo_server();
+        if(fixtures&&modern){
+            server.add_cancellable_tool("fixture_wait","Synthetic delay only; no external actions",
+                obj({{"type","object"},{"additionalProperties",false}}),[&](const Json&,std::stop_token stop){
+                    ++started;
+                    auto end=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+                    while(std::chrono::steady_clock::now()<end&&!stop.stop_requested())
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    if(stop.stop_requested()){++stopped;return text_result("cancelled");}
+                    ++finished;return text_result("fixture finished");
+                });
+            server.add_tool("fixture_status","Synthetic test counters",
+                obj({{"type","object"},{"additionalProperties",false}}),[&](const Json&){
+                    auto result=text_result("fixture counters");
+                    result.as_object()["structuredContent"]=obj({{"started",started.load()},{"stopped",stopped.load()},{"finished",finished.load()}});
+                    return result;
+                });
+        }
         if(!modern&&method!="initialize"){
             // Compatibility for legacy stateless clients: each request sees the
             // immutable demo registry, never another client's session or state.
@@ -113,7 +169,11 @@ int main(int argc,char** argv){
             server.dispatch(dump(init));
             server.dispatch(R"({"jsonrpc":"2.0","method":"notifications/initialized"})");
         }
-        auto response=server.dispatch(req.body);
+        auto prepared=server.prepare(req.body);
+        if(prepared.job&&prepared.id){
+            stream_job(res,std::move(prepared),std::move(rid));return;
+        }
+        auto response=std::move(prepared.immediate);
         if(!response){res.status=202;return;}
         auto decoded=parse(*response);
         const auto err=decoded.find("error");const auto code=err?err->find("code"):nullptr;
