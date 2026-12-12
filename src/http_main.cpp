@@ -80,9 +80,12 @@ int main(int argc,char** argv){
         const auto body_version=meta?meta->text("io.modelcontextprotocol/protocolVersion"):"";
         auto version=req.get_header_value("Mcp-Protocol-Version");
         auto method=q.text("method");
-        bool modern=version=="2026-07-28"||!body_version.empty();
+        bool modern=(!version.empty()&&!legacy_version(version))||!body_version.empty()||req.has_header("Mcp-Method");
         if(req.get_header_value_count("Mcp-Protocol-Version")>1){failure(res,400,-32020,"Duplicate protocol header",rid);return;}
         if(modern){
+            if(one(req,"Mcp-Protocol-Version")&&!legacy_version(version)&&body_version.empty()){
+                failure(res,400,-32602,"Required protocol metadata missing or invalid",rid);return;
+            }
             if(!one(req,"Mcp-Protocol-Version")||version!=body_version||!one(req,"Mcp-Method")||req.get_header_value("Mcp-Method")!=method){
                 failure(res,400,-32020,"Protocol or method header mismatch",rid);return;
             }
@@ -115,7 +118,8 @@ int main(int argc,char** argv){
         auto decoded=parse(*response);
         const auto err=decoded.find("error");const auto code=err?err->find("code"):nullptr;
         auto numeric=code&&code->number()?std::get<Number>(code->v).lexeme:"";
-        res.status=modern&&numeric=="-32601"?404:modern&&numeric=="-32022"?400:200;
+        res.status=modern&&numeric=="-32601"?404:
+            modern&&(numeric=="-32022"||numeric=="-32602"||numeric=="-32600"||numeric=="-32021")?400:200;
         res.set_content(*response,"application/json");
     });
     std::cout<<"READY http://"<<host<<"/mcp\n"<<std::flush;

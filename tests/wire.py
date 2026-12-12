@@ -53,13 +53,22 @@ class Wire(unittest.TestCase):
     def test_missing_modern_capabilities(self):
         p=dict(META);p.pop('io.modelcontextprotocol/clientCapabilities')
         self.assertEqual(exchange(req('ping',{'_meta':p}))[0]['error']['code'],-32602)
-    def test_missing_modern_client_info(self):
+    def test_optional_modern_client_info(self):
         p=dict(META);p.pop('io.modelcontextprotocol/clientInfo')
+        self.assertEqual(exchange(req('ping',{'_meta':p}))[0]['result']['resultType'],'complete')
+        p['io.modelcontextprotocol/clientInfo']={'name':'missing-version'}
         self.assertEqual(exchange(req('ping',{'_meta':p}))[0]['error']['code'],-32602)
+    def test_modern_metadata_required_on_every_request(self):
+        rows=exchange(modern('ping'),req('ping'),req('ping',{'_meta':[]}))
+        self.assertEqual([r['error']['code'] for r in rows[1:]],[-32602,-32602])
+    def test_no_initialize_in_modern_request(self):
+        self.assertEqual(exchange(modern('initialize'))[0]['error']['code'],-32601)
     def test_prompt_resource_errors(self):
         rows=exchange(modern('prompts/get',{'name':'greeting'}),modern('resources/read',{'uri':'file:///outside'}))
         self.assertEqual(rows[0]['error']['code'],-32602)
-        self.assertEqual(rows[1]['error']['code'],-32002)
+        self.assertEqual(rows[1]['error']['code'],-32602)
+        legacy=exchange(init(),ready(),req('resources/read',{'uri':'kariadel://missing'}))
+        self.assertEqual(legacy[-1]['error']['code'],-32002)
     def test_no_era_switch(self):
         r=exchange(init(),ready(),modern('tools/list'),req('tools/list',id=4))
         self.assertIn('error',r[1])

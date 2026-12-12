@@ -79,6 +79,7 @@ std::optional<Json> Server::process(const Json& q){
     if(!p->object())return id?std::optional<Json>(err(*id,-32602,"Invalid params")):std::nullopt;
     auto meta=p->find("_meta");
     auto pv=meta?meta->find(meta_version):nullptr;
+    if(id&&meta&&!meta->object())return err(*id,-32602,"Invalid metadata object");
     if(!id){
         if(m=="notifications/initialized"&&era_==Era::legacy)ready_=true;
         return std::nullopt;
@@ -97,6 +98,7 @@ std::optional<Json> Server::process(const Json& q){
         return obj({{"jsonrpc","2.0"},{"id",*id},{"result",std::move(result)}});
     };
     if(m=="initialize"){
+        if(pv)return err(*id,-32601,"Legacy initialization is not a modern method");
         if(era_!=Era::none)return err(*id,-32600,"Connection already initialized");
         auto v=p->text("protocolVersion");
         auto caps=p->find("capabilities");auto ci=p->find("clientInfo");
@@ -110,11 +112,11 @@ std::optional<Json> Server::process(const Json& q){
         auto caps=meta->find(meta_caps);
         if(!caps||!caps->object())return err(*id,-32602,"Client capabilities required");
         auto ci=meta->find("io.modelcontextprotocol/clientInfo");
-        if(!ci||!ci->object()||ci->text("name").empty()||ci->text("version").empty())return err(*id,-32602,"Client information required");
+        if(ci&&(!ci->object()||ci->text("name").empty()||ci->text("version").empty()))return err(*id,-32602,"Invalid client information");
         if(era_==Era::legacy)return err(*id,-32600,"Connection uses legacy lifecycle");
         era_=Era::modern;
         if(m=="server/discover")return response(obj({{"supportedVersions",supported()},{"capabilities",capabilities}}),true);
-    }else if(era_==Era::modern||era_==Era::none)return err(*id,-32600,"Protocol metadata or initialize required");
+    }else if(era_==Era::modern||era_==Era::none)return err(*id,-32602,"Protocol metadata or initialize required");
     bool is_modern=era_==Era::modern;
     if(!is_modern&&!ready_&&m!="ping")return err(*id,-32600,"Initialization not completed");
     if(m=="ping")return response(obj(),is_modern);
@@ -135,7 +137,7 @@ std::optional<Json> Server::process(const Json& q){
     if(m=="resources/read"){
         auto uri=p->text("uri");auto it=resources_.find(uri);
         if(uri.empty())return err(*id,-32602,"URI required");
-        if(it==resources_.end())return err(*id,-32002,"Resource not found");
+        if(it==resources_.end())return err(*id,is_modern?-32602:-32002,"Resource not found");
         return response(obj({{"contents",arr({it->second.content})}}),is_modern);
     }
     if(m=="prompts/get"){

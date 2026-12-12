@@ -57,6 +57,14 @@ class HTTP(unittest.TestCase):
         self.assertEqual(self.post(headers={'Accept':'application/json'})[0],406)
     def test_session_not_supported(self):
         self.assertEqual(self.post(headers={'Mcp-Session-Id':'foreign'})[0],400)
+    def test_missing_modern_metadata_is_bad_request(self):
+        status,body,_=self.post(headers={'Mcp-Protocol-Version':'2026-07-28','Mcp-Method':'ping'},modern=False)
+        self.assertEqual((status,body['error']['code']),(400,-32602))
+    def test_resource_error_by_era(self):
+        status,body,_=self.post('resources/read',{'uri':'kariadel://missing'})
+        self.assertEqual((status,body['error']['code']),(400,-32602))
+        status,body,_=self.post('resources/read',{'uri':'kariadel://missing'},modern=False)
+        self.assertEqual((status,body['error']['code']),(200,-32002))
     def test_unknown_methods(self):
         self.assertEqual(self.post('unknown')[0],404)
     def test_legacy_no_session(self):
